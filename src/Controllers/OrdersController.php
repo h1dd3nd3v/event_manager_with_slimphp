@@ -13,74 +13,71 @@ use Throwable;
 
 class OrdersController
 {
-    private const BOOK_TITLE = 'ABENA: Walk Proudly in Your Identity';
-    private const PART_TWO_PAPERBACK_TITLE = 'ABENA Part Two: Character Before Crowns - Paperback';
-
-    public function create_ebook_checkout_session(Request $request, Response $response): Response
-    {
-        return $this->createCheckoutSession(
-            $response,
-            'ebook',
-            self::BOOK_TITLE . ' (Ebook)',
-            'STRIPE_EBOOK_PRICE_ID',
-            true
-        );
-    }
-
-    public function create_hardcover_checkout_session(Request $request, Response $response): Response
-    {
-        return $this->createCheckoutSession(
-            $response,
-            'hardcover',
-            self::BOOK_TITLE . ' (Hardcover)',
-            'STRIPE_HARDCOVER_PRICE_ID',
-            true
-        );
-    }
-
-    public function create_paperback_checkout_session(Request $request, Response $response): Response
-    {
-        return $this->createCheckoutSession(
-            $response,
-            'paperback',
-            self::PART_TWO_PAPERBACK_TITLE,
-            'STRIPE_ABENA_PART_TWO_PAPERBACK_PRICE_ID',
-            true
-        );
-    }
+    private const PRODUCTS = [
+        'part_one' => [
+            'title' => 'ABENA: Walk Proudly in Your Identity',
+            'prices' => [
+                'paperback' => 'STRIPE_ABENA_PART_ONE_PAPERBACK_PRICE_ID',
+                'ebook' => 'STRIPE_ABENA_PART_ONE_EBOOK_PRICE_ID',
+            ],
+        ],
+        'part_two' => [
+            'title' => 'ABENA Part Two: Character Before Crowns',
+            'prices' => [
+                'paperback' => 'STRIPE_ABENA_PART_TWO_PAPERBACK_PRICE_ID',
+                'ebook' => 'STRIPE_ABENA_PART_TWO_EBOOK_PRICE_ID',
+            ],
+        ],
+        'collection' => [
+            'title' => 'ABENA Two-Book Collection',
+            'prices' => [
+                'paperback' => 'STRIPE_ABENA_COLLECTION_PAPERBACK_PRICE_ID',
+                'ebook' => 'STRIPE_ABENA_COLLECTION_EBOOK_PRICE_ID',
+            ],
+        ],
+    ];
 
     public function create_order(Request $request, Response $response): Response
     {
         $body = $request->getParsedBody();
+        $book = is_array($body) ? ($body['book'] ?? null) : null;
         $format = is_array($body) ? ($body['format'] ?? null) : null;
 
-        if (!is_string($format) || !in_array($format, ['ebook', 'hardcover', 'paperback'], true)) {
+        if (!is_string($book) || !isset(self::PRODUCTS[$book])) {
             return $this->jsonResponse($response, [
-                'error' => 'format must be "ebook", "hardcover", or "paperback".',
+                'error' => 'book must be "part_one", "part_two", or "collection".',
             ], 400);
         }
 
-        $products = [
-            'ebook' => [
-                'title' => self::BOOK_TITLE . ' (Ebook)',
-                'price_variable' => 'STRIPE_EBOOK_PRICE_ID',
-            ],
-            'hardcover' => [
-                'title' => self::BOOK_TITLE . ' (Hardcover)',
-                'price_variable' => 'STRIPE_HARDCOVER_PRICE_ID',
-            ],
-            'paperback' => [
-                'title' => self::PART_TWO_PAPERBACK_TITLE,
-                'price_variable' => 'STRIPE_ABENA_PART_TWO_PAPERBACK_PRICE_ID',
-            ],
-        ];
+        if (!is_string($format) || !isset(self::PRODUCTS[$book]['prices'][$format])) {
+            return $this->jsonResponse($response, [
+                'error' => 'format must be "paperback" or "ebook".',
+            ], 400);
+        }
+
+        $name = is_array($body) && is_string($body['name'] ?? null)
+            ? trim($body['name'])
+            : '';
+        $email = is_array($body) && is_string($body['email'] ?? null)
+            ? trim($body['email'])
+            : '';
+        if (
+            $format === 'ebook'
+            && ($name === '' || !filter_var($email, FILTER_VALIDATE_EMAIL))
+        ) {
+            return $this->jsonResponse($response, [
+                'error' => 'A name and valid email address are required for eBook delivery.',
+            ], 400);
+        }
 
         return $this->createCheckoutSession(
             $response,
             $format,
-            $products[$format]['title'],
-            $products[$format]['price_variable'],
-            false
+            self::PRODUCTS[$book]['title'] . ' (' . ucfirst($format) . ')',
+            self::PRODUCTS[$book]['prices'][$format],
+            $book,
+            $format === 'ebook' ? $name : null,
+            $format === 'ebook' ? $email : null
         );
     }
 
@@ -89,7 +86,9 @@ class OrdersController
         string $format,
         string $productName,
         string $priceVariable,
-        bool $redirect
+        string $book,
+        ?string $customerName,
+        ?string $customerEmail
     ): Response {
         $requiredVariables = [
             'STRIPE_SECRET_KEY',
@@ -136,16 +135,21 @@ class OrdersController
                 'client_reference_id' => $orderId,
                 'metadata' => [
                     'order_id' => $orderId,
+                    'book' => $book,
                     'product_format' => $format,
                 ],
                 'success_url' => $domain . '/checkout/success?session_id={CHECKOUT_SESSION_ID}',
                 'cancel_url' => $domain . '/checkout/cancelled',
             ];
 
-            if (in_array($format, ['hardcover', 'paperback'], true)) {
+            if ($format === 'paperback') {
                 $sessionParameters['shipping_address_collection'] = [
                     'allowed_countries' => ShippingCountries::allowed(),
                 ];
+            }
+            if ($customerEmail !== null) {
+                $sessionParameters['customer_email'] = $customerEmail;
+                $sessionParameters['metadata']['customer_name'] = $customerName;
             }
 
             $stripe = new StripeClient($_ENV['STRIPE_SECRET_KEY']);
@@ -161,12 +165,6 @@ class OrdersController
             $order->amount_total = $session->amount_total;
             $order->currency = $session->currency;
             $order->save();
-
-            if ($redirect) {
-                return $response
-                    ->withHeader('Location', $session->url)
-                    ->withStatus(303);
-            }
 
             return $this->jsonResponse($response, [
                 'orderId' => $order->order_id,

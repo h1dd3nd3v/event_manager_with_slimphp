@@ -39,9 +39,12 @@ A PHP API built with Slim 4. It provides user registration/login, event manageme
 
    STRIPE_SECRET_KEY=sk_test_replace_me
    STRIPE_PRICE_ID=price_replace_me
-   STRIPE_EBOOK_PRICE_ID=price_replace_me
-   STRIPE_HARDCOVER_PRICE_ID=price_replace_me
+   STRIPE_ABENA_PART_ONE_PAPERBACK_PRICE_ID=price_replace_me
+   STRIPE_ABENA_PART_ONE_EBOOK_PRICE_ID=price_replace_me
    STRIPE_ABENA_PART_TWO_PAPERBACK_PRICE_ID=price_replace_me
+   STRIPE_ABENA_PART_TWO_EBOOK_PRICE_ID=price_replace_me
+   STRIPE_ABENA_COLLECTION_PAPERBACK_PRICE_ID=price_replace_me
+   STRIPE_ABENA_COLLECTION_EBOOK_PRICE_ID=price_replace_me
    STRIPE_WEBHOOK_SECRET=whsec_replace_me
    DOMAIN=http://localhost:5173
    APP_DEBUG=false
@@ -76,7 +79,7 @@ docker build -t event-manager-api .
 docker run --rm --env-file .env -p 10000:10000 -e PORT=10000 event-manager-api
 ```
 
-For Render, create a Blueprint from this repository using `render.yaml`. Set the prompted database, authentication, Stripe, Cloudinary, and `DOMAIN` values in Render's environment settings. Use live Stripe Price IDs for the book's ebook and hardcover prices and the live webhook signing secret for the configured webhook endpoint. The app expects a reachable MySQL database; Render's managed database offering is PostgreSQL, so provide an external MySQL-compatible database and create the tables described above before using the API. Update the CORS allow list in `public/index.php` to include the deployed frontend origin.
+For Render, create a Blueprint from this repository using `render.yaml`. Set the prompted database, authentication, Stripe, Cloudinary, and `DOMAIN` values in Render's environment settings. Configure six Stripe Price IDs, one for each book and format combination. For each book, set its paperback and eBook Stripe Prices to the same amount. The app expects a reachable MySQL database; Render's managed database offering is PostgreSQL, so provide an external MySQL-compatible database and create the tables described above before using the API. Update the CORS allow list in `public/index.php` to include the deployed frontend origin.
 
 ## Environment variables
 
@@ -85,7 +88,9 @@ For Render, create a Blueprint from this repository using `render.yaml`. Set the
 | `DB_DRIVER`, `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USERNAME`, `DB_PASSWORD`, `DB_CHARSET`, `DB_COLLATION` | Database connection configured in `src/database.php` |
 | `STRIPE_SECRET_KEY` | Stripe API requests |
 | `STRIPE_PRICE_ID` | The Price used to create each Checkout session |
-| `STRIPE_EBOOK_PRICE_ID`, `STRIPE_HARDCOVER_PRICE_ID`, `STRIPE_ABENA_PART_TWO_PAPERBACK_PRICE_ID` | Stripe Price IDs for ABENA ebook and hardcover, and the ABENA Part Two paperback |
+| `STRIPE_ABENA_PART_ONE_PAPERBACK_PRICE_ID`, `STRIPE_ABENA_PART_ONE_EBOOK_PRICE_ID` | Stripe Price IDs for Part One paperback and eBook; configure both to the same amount |
+| `STRIPE_ABENA_PART_TWO_PAPERBACK_PRICE_ID`, `STRIPE_ABENA_PART_TWO_EBOOK_PRICE_ID` | Stripe Price IDs for Part Two paperback and eBook; configure both to the same amount |
+| `STRIPE_ABENA_COLLECTION_PAPERBACK_PRICE_ID`, `STRIPE_ABENA_COLLECTION_EBOOK_PRICE_ID` | Stripe Price IDs for the two-book Collection paperback and eBook; configure both to the same amount |
 | `STRIPE_WEBHOOK_SECRET` | Signing secret for the Stripe webhook endpoint; keep it private |
 | `DOMAIN` | Checkout success and cancellation URL base |
 | `APP_DEBUG` | When true, includes Stripe exception details in Stripe error responses |
@@ -154,10 +159,7 @@ The Docker image configures PHP to accept 500 MB uploads. For non-Docker deploym
 
 | Method | Path | Purpose |
 |---|---|---|
-| `POST` | `/orders` | Create a guest order and Stripe Checkout session. JSON body: `{ "format": "ebook" }`, `{ "format": "hardcover" }`, or `{ "format": "paperback" }`. Returns `orderId`, `sessionId`, and the Checkout `url`. Hardcover and paperback checkouts collect a shipping address using the existing allowed-country list; shipping is included in the configured Stripe Price. |
-| `GET` | `/orders/checkout/abena-ebook` | Create an ABENA ebook order and redirect the browser to Stripe Checkout. |
-| `GET` | `/orders/checkout/abena-hardcover` | Create an ABENA hardcover order, collect a shipping address, and redirect the browser to Stripe Checkout. |
-| `GET` | `/orders/checkout/abena-part-two-paperback` | Create an ABENA Part Two paperback order, collect a shipping address, and redirect the browser to Stripe Checkout. |
+| `POST` | `/orders` | Create a guest order and Stripe Checkout session. JSON body includes `book` (`part_one`, `part_two`, or `collection`) and `format` (`paperback` or `ebook`). eBook requests also require `name` and `email`. Returns `orderId`, `sessionId`, and the Checkout `url`. Paperback checkouts collect a shipping address using the existing allowed-country list; shipping is included in the configured Stripe Price. |
 | `GET` | `/orders?page=1&per_page=20` | List orders. Requires a login token. |
 | `GET` | `/orders/{order_id}` | Retrieve an order. Requires a login token. |
 | `PATCH` | `/orders/{order_id}/fulfillment` | Set `{ "fulfillment_status": "processing" }`, `"shipped"`, or `"fulfilled"` after payment. Requires a login token. |
@@ -171,7 +173,7 @@ const response = await fetch("https://<api-base-url>/orders", {
     Accept: "application/json",
     "Content-Type": "application/json",
   },
-  body: JSON.stringify({ format: "hardcover" }), // "ebook", "hardcover", or "paperback"
+  body: JSON.stringify({ book: "part_one", format: "paperback" }),
 });
 
 const data = await response.json();
@@ -183,7 +185,7 @@ if (!response.ok) {
 window.location.assign(data.url);
 ```
 
-The POST `/orders` format accepts `ebook`, `hardcover`, or `paperback`. Payment status is set to `paid` only after a verified Stripe webhook confirms payment. E-book fulfillment is manual and can be marked `fulfilled`; hardcover and paperback orders can be marked `processing`, `shipped`, then `fulfilled`.
+The POST `/orders` book accepts `part_one`, `part_two`, or `collection`, and the format accepts `paperback` or `ebook`. E-book requests include the buyer's name and email for delivery. Payment status is set to `paid` only after a verified Stripe webhook confirms payment. E-book fulfillment is manual and can be marked `fulfilled`; paperback orders can be marked `processing`, `shipped`, then `fulfilled`.
 
 The current order-management routes use the existing JWT middleware, so **any authenticated account can list and manage all orders**. This includes customer email and shipping-address data. Restrict these routes to administrators before production use.
 

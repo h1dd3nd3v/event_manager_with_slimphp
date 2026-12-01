@@ -35,11 +35,17 @@ services:
         sync: false
       - key: STRIPE_PRICE_ID
         sync: false
-      - key: STRIPE_EBOOK_PRICE_ID
+      - key: STRIPE_ABENA_PART_ONE_PAPERBACK_PRICE_ID
         sync: false
-      - key: STRIPE_HARDCOVER_PRICE_ID
+      - key: STRIPE_ABENA_PART_ONE_EBOOK_PRICE_ID
         sync: false
       - key: STRIPE_ABENA_PART_TWO_PAPERBACK_PRICE_ID
+        sync: false
+      - key: STRIPE_ABENA_PART_TWO_EBOOK_PRICE_ID
+        sync: false
+      - key: STRIPE_ABENA_COLLECTION_PAPERBACK_PRICE_ID
+        sync: false
+      - key: STRIPE_ABENA_COLLECTION_EBOOK_PRICE_ID
         sync: false
       - key: STRIPE_WEBHOOK_SECRET
         sync: false
