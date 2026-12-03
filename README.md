@@ -58,10 +58,11 @@ A PHP API built with Slim 4. It provides user registration/login, event manageme
    - `events`: `id`, `event_name`, `start_date`, `end_date`, `location`, `event_registration_link`, `event_created_by`, `event_updated_by`, `title_image_link`, `created_at`, and `updated_at`.
    - `stripe_events`: use the Stripe event-log table definition for this project. It must include the fields used by `StripeEventsModel`, including a unique `stripe_event_id`, `checkout_session_id`, `payment_status`, `payload` (JSON), `stripe_created_at`, `processing_status`, `processed_at`, and `attempts`. The model disables Eloquent timestamps, so `created_at` and `updated_at` are not required for this table.
    - `orders`: execute [`database/orders.sql`](./database/orders.sql) once to create the book order table.
+   - `ebook_details`: execute [`database/ebook_details.sql`](./database/ebook_details.sql) once to create the eBook request details table.
    - `publishing_entries`: execute [`database/publishing_entries.sql`](./database/publishing_entries.sql) once to create the publishing file catalog.
    - `royal_honorees`: execute [`database/royal_honorees.sql`](./database/royal_honorees.sql) once to create the royal honorees catalog.
 
-   Database schema creation is not automated by migrations. Ensure the `stripe_events`, `orders`, `publishing_entries`, and `royal_honorees` tables exist before using their respective endpoints.
+   Database schema creation is not automated by migrations. Ensure the `stripe_events`, `orders`, `ebook_details`, `publishing_entries`, and `royal_honorees` tables exist before using their respective endpoints.
    For an existing `orders` table, execute [`database/orders_paperback.sql`](./database/orders_paperback.sql) once to allow paperback orders.
    For an existing `publishing_entries` table, execute [`database/publishing_display_image.sql`](./database/publishing_display_image.sql) once to add optional display-image fields.
    For an existing `publishing_entries` table, execute [`database/publishing_name.sql`](./database/publishing_name.sql) once to add and populate the required name field.
@@ -188,6 +189,25 @@ window.location.assign(data.url);
 The POST `/orders` book accepts `part_one`, `part_two`, or `collection`, and the format accepts `paperback` or `ebook`. E-book requests include the buyer's name and email for delivery. Payment status is set to `paid` only after a verified Stripe webhook confirms payment. E-book fulfillment is manual and can be marked `fulfilled`; paperback orders can be marked `processing`, `shipped`, then `fulfilled`.
 
 The current order-management routes use the existing JWT middleware, so **any authenticated account can list and manage all orders**. This includes customer email and shipping-address data. Restrict these routes to administrators before production use.
+
+### eBook requests
+
+| Method | Path | Purpose |
+|---|---|---|
+| `POST` | `/ebook-details` | Save an eBook requester's `name`, `email`, `phone`, and explicit `newsletter_signup` boolean. Public endpoint; send a JSON body. |
+
+Example request body:
+
+```json
+{
+  "name": "Jane Doe",
+  "email": "jane@example.com",
+  "phone": "+1 555 0100",
+  "newsletter_signup": true
+}
+```
+
+The `newsletter_signup` field must be `true` or `false`. Apply [`database/ebook_details.sql`](./database/ebook_details.sql) before using this endpoint.
 
 In Stripe Dashboard, create a live-mode webhook endpoint at `https://event-manager-with-slimphp.onrender.com/checkout/webhook`, select the four events above, and set its signing secret as `STRIPE_WEBHOOK_SECRET` in Render. Do not use the webhook signing secret in the browser or commit it to the repository.
 
