@@ -230,7 +230,10 @@ class UsersController
         $response->getBody()->write(json_encode([
             "success" => true,
             "message" => "Password changed successfully.",
-            "must_change_password" => false
+            "must_change_password" => false,
+            "access_token" => JwtToken::issueForUsername($user->username),
+            "token_type" => "Bearer",
+            "expires_in" => JwtToken::LIFETIME_SECONDS
         ]));
         return $response->withHeader("Content-Type", "application/json")->withStatus(200);
     }
