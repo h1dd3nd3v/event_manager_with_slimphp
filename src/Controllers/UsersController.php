@@ -34,7 +34,7 @@ class UsersController
         ) {
             $response->getBody()->write(json_encode([
                 "errors" => true,
-                "message" => "Username should have "
+                "message" => "Username should have between 2-50 characters and contain only letters, spaces, hyphens or apostrophes."
             ]));
             return $response->withHeader('Content-Type', 'application/json')->withStatus(400);
         }
@@ -80,12 +80,21 @@ class UsersController
             UsersModel::create([
                 'username' => $username,
                 'email' => $email,
-                'password' => password_hash($password, PASSWORD_DEFAULT)
+                'password' => password_hash($password, PASSWORD_DEFAULT),
+                'must_change_password' => true
             ]);
+
+            $emailSent = (new EmailController())->sendUserCredentials(
+                $email,
+                $first_name,
+                $username,
+                $password
+            );
 
             $response->getBody()->write(json_encode([
                 'success' => true,
-                'message' => 'User account created successfully'
+                'message' => 'User account created successfully',
+                'credentials_email_sent' => $emailSent
             ]));
             return $response->withHeader("Content-Type", "application/json")->withStatus(200);
         } catch (Exception $e) {
@@ -135,7 +144,8 @@ class UsersController
             "message" => "Log in successful",
             "access_token" => JwtToken::issueForUsername($user->username),
             "token_type" => "Bearer",
-            "expires_in" => JwtToken::LIFETIME_SECONDS
+            "expires_in" => JwtToken::LIFETIME_SECONDS,
+            "must_change_password" => (bool) $user->must_change_password
         ]));
         return $response->withHeader("Content-Type", "application/json")->withStatus(200);
     }
@@ -158,6 +168,7 @@ class UsersController
                 "id" => $user->id,
                 "username" => $user->username,
                 "email" => $user->email,
+                "must_change_password" => (bool) $user->must_change_password,
             ]
         ]));
         return $response->withHeader("Content-Type", "application/json")->withStatus(200);
@@ -165,7 +176,63 @@ class UsersController
 
     public function update_password(Request $request, Response $response)
     {
+        $user = $request->getAttribute('user');
+        if (!$user instanceof UsersModel) {
+            $response->getBody()->write(json_encode([
+                "errors" => true,
+                "message" => "Unauthorized"
+            ]));
+            return $response->withHeader("Content-Type", "application/json")->withStatus(401);
+        }
 
+        $body = $request->getParsedBody();
+        $body = is_array($body) ? $body : [];
+        $currentPassword = (string) ($body['current_password'] ?? '');
+        $newPassword = (string) ($body['new_password'] ?? '');
+        $confirmPassword = (string) ($body['confirm_password'] ?? '');
+
+        if (!password_verify($currentPassword, $user->password)) {
+            $response->getBody()->write(json_encode([
+                "errors" => true,
+                "message" => "The current password is incorrect."
+            ]));
+            return $response->withHeader("Content-Type", "application/json")->withStatus(400);
+        }
+
+        if (!preg_match('/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&])[A-Za-z\d@$!%*?&]{8,}$/', $newPassword)) {
+            $response->getBody()->write(json_encode([
+                "errors" => true,
+                "message" => "Password should be at least 8 characters and have an uppercase, lowercase, number, and special character."
+            ]));
+            return $response->withHeader("Content-Type", "application/json")->withStatus(400);
+        }
+
+        if (!hash_equals($newPassword, $confirmPassword)) {
+            $response->getBody()->write(json_encode([
+                "errors" => true,
+                "message" => "New password and confirmation do not match."
+            ]));
+            return $response->withHeader("Content-Type", "application/json")->withStatus(400);
+        }
+
+        if (password_verify($newPassword, $user->password)) {
+            $response->getBody()->write(json_encode([
+                "errors" => true,
+                "message" => "New password must be different from the current password."
+            ]));
+            return $response->withHeader("Content-Type", "application/json")->withStatus(400);
+        }
+
+        $user->password = password_hash($newPassword, PASSWORD_DEFAULT);
+        $user->must_change_password = false;
+        $user->save();
+
+        $response->getBody()->write(json_encode([
+            "success" => true,
+            "message" => "Password changed successfully.",
+            "must_change_password" => false
+        ]));
+        return $response->withHeader("Content-Type", "application/json")->withStatus(200);
     }
 
     private function check_username(string $username)

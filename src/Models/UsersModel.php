@@ -12,6 +12,11 @@ class UsersModel extends Model
     protected $fillable = [
         'username',
         'password',
-        'email'
+        'email',
+        'must_change_password'
+    ];
+
+    protected $casts = [
+        'must_change_password' => 'boolean',
     ];
 }

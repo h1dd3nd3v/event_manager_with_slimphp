@@ -16,5 +16,7 @@ return function (App $app) {
         $group->post('/login', [UsersController::class, 'login_user']);
         $group->get('/me', [UsersController::class, 'get_current_user'])
             ->add(new AuthMiddleware());
+        $group->patch('/password', [UsersController::class, 'update_password'])
+            ->add(new AuthMiddleware());
     });
 };

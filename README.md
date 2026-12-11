@@ -48,6 +48,18 @@ A PHP API built with Slim 4. It provides user registration/login, event manageme
    STRIPE_WEBHOOK_SECRET=whsec_replace_me
    DOMAIN=http://localhost:5173
    APP_DEBUG=false
+   MAIL_HOST=smtp.smtp2go.com
+   MAIL_PORT=2525
+   MAIL_USERNAME=replace_with_smtp2go_username
+   MAIL_PASSWORD=replace_with_smtp2go_password
+   MAIL_ENCRYPTION=tls
+   MAIL_FROM_ADDRESS=noreply@example.com
+   MAIL_FROM_NAME=MySankofa
+   MAIL_REPLY_TO_ADDRESS=
+   MAIL_REPLY_TO_NAME=
+   MAIL_LOGIN_URL=https://mysankofa.org
+   MAIL_SUPPORT_EMAIL=support@example.com
+   MAIL_DEBUG=0
    ```
 
    `DOMAIN` is the frontend base URL used for Stripe success and cancellation redirects. `APP_DEBUG=true` includes Stripe exception details in Stripe error responses; keep it disabled in production.
@@ -55,6 +67,7 @@ A PHP API built with Slim 4. It provides user registration/login, event manageme
 3. Create the database and tables expected by the models:
 
    - `users`: `id`, `username`, `email`, `password`, `created_at`, and `updated_at`.
+   - Execute [`database/users_must_change_password.sql`](./database/users_must_change_password.sql) once to add the `must_change_password` flag used for first-login password changes.
    - `events`: `id`, `event_name`, `start_date`, `end_date`, `location`, `event_registration_link`, `event_created_by`, `event_updated_by`, `title_image_link`, `created_at`, and `updated_at`.
    - `stripe_events`: use the Stripe event-log table definition for this project. It must include the fields used by `StripeEventsModel`, including a unique `stripe_event_id`, `checkout_session_id`, `payment_status`, `payload` (JSON), `stripe_created_at`, `processing_status`, `processed_at`, and `attempts`. The model disables Eloquent timestamps, so `created_at` and `updated_at` are not required for this table.
    - `orders`: execute [`database/orders.sql`](./database/orders.sql) once to create the book order table.
@@ -97,6 +110,14 @@ For Render, create a Blueprint from this repository using `render.yaml`. Set the
 | `APP_DEBUG` | When true, includes Stripe exception details in Stripe error responses |
 | `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | Event image upload configuration |
 | `AUTH_JWT_SECRET` | HS256 signing key for 24-hour login tokens and authentication middleware; use at least 32 random bytes |
+| `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD` | SMTP2GO or other SMTP server connection |
+| `MAIL_ENCRYPTION` | SMTP encryption: `tls`, `ssl`, or `none` |
+| `MAIL_FROM_ADDRESS`, `MAIL_FROM_NAME` | Default sender address and display name |
+| `MAIL_REPLY_TO_ADDRESS`, `MAIL_REPLY_TO_NAME` | Optional reply-to address and display name |
+| `MAIL_LOGIN_URL` | Login/account page linked from credential emails; defaults to `DOMAIN` or `https://mysankofa.org` |
+| `MAIL_SUPPORT_EMAIL` | Optional support email linked from credential and later email templates |
+| `MAIL_DEBUG` | PHPMailer SMTP debug level; use `0` in production |
+| SMTP sender | The `MAIL_FROM_ADDRESS` domain must be verified in SMTP2GO. `noreply@example.com` and similar example domains are placeholders and will be rejected. |
 
 ## API
 
@@ -106,9 +127,17 @@ All request and response bodies are JSON except event image, publishing file, an
 
 | Method | Path | Purpose |
 |---|---|---|
-| `POST` | `/users` | Register a user. The request expects `first_name`, `last_name`, `username`, `email`, and `password`. |
+| `POST` | `/users` | Register a user. The request expects `first_name`, `last_name`, `username`, `email`, and `password`. On success, the response includes `credentials_email_sent` to indicate whether the credential email was delivered synchronously. Requires a login token. |
 | `POST` | `/users/login` | Check a username and password; returns an `access_token`, `token_type` (`Bearer`), and `expires_in` (seconds). |
 | `GET` | `/users/me` | Validate the login token and return the authenticated user's `id`, `username`, and `email`. Requires a login token. |
+
+### Email
+
+| Method | Path | Purpose |
+|---|---|---|
+| `POST` | `/emails/test` | Send a configuration test email. JSON body: `{"email":"recipient@example.com"}`. Requires a login token. |
+
+The reusable `App\Services\MailerService` accepts an HTML body, optional plain-text body, and optional file attachments. It currently sends emails synchronously; queue support can be added later without changing the calling interface.
 
 ### Events
 

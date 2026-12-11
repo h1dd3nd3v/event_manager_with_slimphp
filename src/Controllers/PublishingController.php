@@ -159,7 +159,7 @@ class PublishingController
             }
         }
 
-        $file = $this->uploadedFile($request, $response);
+        $file = $this->optionalUploadedFile($request, $response);
         if ($file instanceof Response) {
             return $file;
         }
@@ -173,7 +173,9 @@ class PublishingController
         $upload = null;
         $displayImage = null;
         try {
-            $upload = $utility->upload($file);
+            if ($file !== null) {
+                $upload = $utility->upload($file);
+            }
             if ($displayImageFile !== null) {
                 $displayImage = $utility->uploadDisplayImage($displayImageFile);
             }
@@ -198,7 +200,7 @@ class PublishingController
         $oldPublicId = $entry->public_id;
         $oldResourceType = $entry->resource_type;
         $oldDisplayImagePublicId = $entry->display_image_public_id;
-        $entryAttributes = $upload;
+        $entryAttributes = $upload ?? [];
         $entryAttributes['name'] = $name;
         if ($displayImage !== null) {
             $entryAttributes['display_image'] = $displayImage['url'];
@@ -217,8 +219,11 @@ class PublishingController
 
         $previousAssetDeleted = true;
         if (
-            $oldPublicId !== $upload['public_id']
-            || $oldResourceType !== $upload['resource_type']
+            $upload !== null
+            && (
+                $oldPublicId !== $upload['public_id']
+                || $oldResourceType !== $upload['resource_type']
+            )
         ) {
             try {
                 $previousAssetDeleted = $utility->delete($oldPublicId, $oldResourceType);
@@ -384,6 +389,40 @@ class PublishingController
             return $this->jsonResponse($response, ['error' => $message], $status);
         }
 
+        if ($file->getError() !== UPLOAD_ERR_OK) {
+            $status = in_array($file->getError(), [
+                UPLOAD_ERR_INI_SIZE,
+                UPLOAD_ERR_FORM_SIZE,
+            ], true) ? 413 : 400;
+
+            return $this->jsonResponse($response, [
+                'error' => $status === 413
+                    ? 'The maximum file size is 500 MB.'
+                    : 'The uploaded file could not be received.',
+            ], $status);
+        }
+
+        return $file;
+    }
+
+    private function optionalUploadedFile(
+        Request $request,
+        Response $response
+    ): UploadedFileInterface|Response|null {
+        $uploadedFiles = $request->getUploadedFiles();
+        $file = $uploadedFiles['file'] ?? null;
+
+        if ($file === null) {
+            return null;
+        }
+        if (!$file instanceof UploadedFileInterface) {
+            return $this->jsonResponse($response, [
+                'error' => 'The file field must contain a publishing file.',
+            ], 400);
+        }
+        if ($file->getError() === UPLOAD_ERR_NO_FILE) {
+            return null;
+        }
         if ($file->getError() !== UPLOAD_ERR_OK) {
             $status = in_array($file->getError(), [
                 UPLOAD_ERR_INI_SIZE,
