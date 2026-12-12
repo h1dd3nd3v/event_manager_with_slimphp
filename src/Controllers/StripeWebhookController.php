@@ -6,6 +6,7 @@ namespace App\Controllers;
 
 use App\Models\OrdersModel;
 use App\Models\StripeEventsModel;
+use App\Services\OrderEmailService;
 use Psr\Http\Message\ResponseInterface as Response;
 use Psr\Http\Message\ServerRequestInterface as Request;
 use Stripe\Checkout\Session;
@@ -174,17 +175,67 @@ class StripeWebhookController
 
                     $order->save();
 
+                    $emailService = new OrderEmailService();
+                    if ($order->payment_status === 'paid') {
+                        $emailService->enqueue(
+                            $order->order_id,
+                            'payment_confirmation',
+                            $order->customer_email
+                        );
+                        $emailService->enqueue(
+                            $order->order_id,
+                            'admin_payment_notification'
+                        );
+                        if ($order->product_format === 'ebook') {
+                            $emailService->enqueue(
+                                $order->order_id,
+                                'ebook_delivery',
+                                $order->customer_email
+                            );
+                        } elseif ($order->product_format === 'paperback') {
+                            $emailService->enqueue(
+                                $order->order_id,
+                                'paperback_confirmation',
+                                $order->customer_email
+                            );
+                        }
+                    } elseif ($order->payment_status === 'failed') {
+                        $emailService->enqueue(
+                            $order->order_id,
+                            'payment_failed',
+                            $order->customer_email
+                        );
+                        $emailService->enqueue(
+                            $order->order_id,
+                            'admin_failure_notification'
+                        );
+                    } elseif ($order->payment_status === 'expired') {
+                        $emailService->enqueue(
+                            $order->order_id,
+                            'checkout_expired',
+                            $order->customer_email
+                        );
+                        $emailService->enqueue(
+                            $order->order_id,
+                            'admin_failure_notification'
+                        );
+                    }
+
                     $eventRecord->processing_status = 'processed';
                     $eventRecord->processed_at = $now;
                     $eventRecord->save();
 
-                    return ['status' => 200];
+                    return ['status' => 200, 'order_id' => $order->order_id];
                 }
             );
 
             if ($result['status'] !== 200) {
                 error_log('Stripe webhook could not be matched to and processed for an order.');
                 return $this->jsonResponse($response, ['error' => 'Unable to process payment event.'], 500);
+            }
+
+            if (isset($result['order_id']) && is_string($result['order_id'])) {
+                (new OrderEmailService())->processPending($result['order_id']);
             }
 
             return $this->jsonResponse($response, ['received' => true]);

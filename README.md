@@ -59,6 +59,9 @@ A PHP API built with Slim 4. It provides user registration/login, event manageme
    MAIL_REPLY_TO_NAME=
    MAIL_LOGIN_URL=https://mysankofa.org
    MAIL_SUPPORT_EMAIL=support@example.com
+   MAIL_ADMIN_EMAILS=admin@example.com
+   API_URL=https://event-manager-with-slimphp.onrender.com
+   EBOOK_DOWNLOAD_TTL_HOURS=48
    MAIL_DEBUG=0
    ```
 
@@ -72,6 +75,7 @@ A PHP API built with Slim 4. It provides user registration/login, event manageme
    - `stripe_events`: use the Stripe event-log table definition for this project. It must include the fields used by `StripeEventsModel`, including a unique `stripe_event_id`, `checkout_session_id`, `payment_status`, `payload` (JSON), `stripe_created_at`, `processing_status`, `processed_at`, and `attempts`. The model disables Eloquent timestamps, so `created_at` and `updated_at` are not required for this table.
    - `orders`: execute [`database/orders.sql`](./database/orders.sql) once to create the book order table.
    - `ebook_details`: execute [`database/ebook_details.sql`](./database/ebook_details.sql) once to create the eBook request details table.
+   - Checkout and eBook delivery: execute [`database/order_checkout_email.sql`](./database/order_checkout_email.sql) once to add order contact fields, cancellation status, publishing delivery keys, email jobs, and expiring download tokens.
    - `publishing_entries`: execute [`database/publishing_entries.sql`](./database/publishing_entries.sql) once to create the publishing file catalog.
    - `royal_honorees`: execute [`database/royal_honorees.sql`](./database/royal_honorees.sql) once to create the royal honorees catalog.
 
@@ -116,6 +120,9 @@ For Render, create a Blueprint from this repository using `render.yaml`. Set the
 | `MAIL_REPLY_TO_ADDRESS`, `MAIL_REPLY_TO_NAME` | Optional reply-to address and display name |
 | `MAIL_LOGIN_URL` | Login/account page linked from credential emails; defaults to `DOMAIN` or `https://mysankofa.org` |
 | `MAIL_SUPPORT_EMAIL` | Optional support email linked from credential and later email templates |
+| `MAIL_ADMIN_EMAILS` | Comma-separated internal notification recipients |
+| `API_URL` | Public backend base URL used in eBook download emails |
+| `EBOOK_DOWNLOAD_TTL_HOURS` | Lifetime of each private eBook download token |
 | `MAIL_DEBUG` | PHPMailer SMTP debug level; use `0` in production |
 | SMTP sender | The `MAIL_FROM_ADDRESS` domain must be verified in SMTP2GO. `noreply@example.com` and similar example domains are placeholders and will be rejected. |
 

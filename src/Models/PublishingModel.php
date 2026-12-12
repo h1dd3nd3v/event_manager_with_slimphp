@@ -12,6 +12,7 @@ class PublishingModel extends Model
 
     protected $fillable = [
         'name',
+        'delivery_key',
         'filename',
         'url',
         'public_id',

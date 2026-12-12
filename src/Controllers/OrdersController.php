@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Controllers;
 
 use App\Models\OrdersModel;
+use App\Services\OrderEmailService;
 use App\Utilities\ShippingCountries;
 use Psr\Http\Message\ResponseInterface as Response;
 use Psr\Http\Message\ServerRequestInterface as Request;
@@ -76,8 +77,8 @@ class OrdersController
             self::PRODUCTS[$book]['title'] . ' (' . ucfirst($format) . ')',
             self::PRODUCTS[$book]['prices'][$format],
             $book,
-            $format === 'ebook' ? $name : null,
-            $format === 'ebook' ? $email : null
+            $name !== '' ? $name : null,
+            $email !== '' ? $email : null
         );
     }
 
@@ -122,6 +123,8 @@ class OrdersController
                 'order_id' => $orderId,
                 'product_name' => $productName,
                 'product_format' => $format,
+                'customer_name' => $customerName,
+                'customer_email' => $customerEmail,
                 'payment_status' => 'pending',
                 'fulfillment_status' => 'pending',
             ]);
@@ -139,7 +142,7 @@ class OrdersController
                     'product_format' => $format,
                 ],
                 'success_url' => $domain . '/checkout/success?session_id={CHECKOUT_SESSION_ID}',
-                'cancel_url' => $domain . '/checkout/cancelled',
+                'cancel_url' => $domain . '/checkout/cancelled?session_id={CHECKOUT_SESSION_ID}',
             ];
 
             if ($format === 'paperback') {
@@ -149,6 +152,9 @@ class OrdersController
             }
             if ($customerEmail !== null) {
                 $sessionParameters['customer_email'] = $customerEmail;
+                $sessionParameters['metadata']['customer_name'] = $customerName;
+            }
+            if ($customerName !== null) {
                 $sessionParameters['metadata']['customer_name'] = $customerName;
             }
 
@@ -176,6 +182,17 @@ class OrdersController
                 try {
                     $order->payment_status = 'failed';
                     $order->save();
+                    $emailService = new OrderEmailService();
+                    $emailService->enqueue(
+                        $order->order_id,
+                        'checkout_creation_failed',
+                        $order->customer_email
+                    );
+                    $emailService->enqueue(
+                        $order->order_id,
+                        'admin_failure_notification'
+                    );
+                    $emailService->processPending($order->order_id);
                 } catch (Throwable $statusError) {
                     error_log(
                         'Failed to mark order checkout as failed: '

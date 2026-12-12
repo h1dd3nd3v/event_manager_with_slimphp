@@ -18,6 +18,12 @@ class PublishingController
     public function upload_file(Request $request, Response $response): Response
     {
         $body = $request->getParsedBody();
+        $deliveryKey = is_array($body) ? trim((string) ($body['delivery_key'] ?? '')) : '';
+        if ($deliveryKey !== '' && !preg_match('/^[a-z0-9_]{1,32}$/', $deliveryKey)) {
+            return $this->jsonResponse($response, [
+                'error' => 'delivery_key must contain only lowercase letters, numbers, and underscores.',
+            ], 400);
+        }
         $name = $this->validatedName(
             is_array($body) ? ($body['name'] ?? null) : null,
             $response
@@ -65,6 +71,7 @@ class PublishingController
         $upload['display_image'] = $displayImage['url'] ?? null;
         $upload['display_image_public_id'] = $displayImage['public_id'] ?? null;
         $upload['name'] = $name;
+        $upload['delivery_key'] = $deliveryKey !== '' ? $deliveryKey : null;
 
         try {
             $entry = PublishingModel::create($upload);
@@ -152,11 +159,21 @@ class PublishingController
 
         $body = $request->getParsedBody();
         $name = $entry->name;
+        $deliveryKey = $entry->delivery_key;
         if (is_array($body) && array_key_exists('name', $body)) {
             $name = $this->validatedName($body['name'], $response);
             if ($name instanceof Response) {
                 return $name;
             }
+        }
+        if (is_array($body) && array_key_exists('delivery_key', $body)) {
+            $deliveryKey = trim((string) $body['delivery_key']);
+            if ($deliveryKey !== '' && !preg_match('/^[a-z0-9_]{1,32}$/', $deliveryKey)) {
+                return $this->jsonResponse($response, [
+                    'error' => 'delivery_key must contain only lowercase letters, numbers, and underscores.',
+                ], 400);
+            }
+            $deliveryKey = $deliveryKey !== '' ? $deliveryKey : null;
         }
 
         $file = $this->optionalUploadedFile($request, $response);
@@ -202,6 +219,7 @@ class PublishingController
         $oldDisplayImagePublicId = $entry->display_image_public_id;
         $entryAttributes = $upload ?? [];
         $entryAttributes['name'] = $name;
+        $entryAttributes['delivery_key'] = $deliveryKey;
         if ($displayImage !== null) {
             $entryAttributes['display_image'] = $displayImage['url'];
             $entryAttributes['display_image_public_id'] = $displayImage['public_id'];

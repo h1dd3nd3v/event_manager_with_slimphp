@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Controllers;
 
 use App\Models\StripeEventsModel;
+use App\Models\OrdersModel;
+use App\Services\OrderEmailService;
 use App\Utilities\ShippingCountries;
 use Psr\Http\Message\ResponseInterface as Response;
 use Psr\Http\Message\ServerRequestInterface as Request;
@@ -13,6 +15,71 @@ use Throwable;
 
 class StripeController
 {
+    public function cancelled(Request $request, Response $response): Response
+    {
+        $query = $request->getQueryParams();
+        $body = $request->getParsedBody();
+        $sessionId = $query['session_id'] ?? (is_array($body) ? ($body['session_id'] ?? null) : null);
+
+        if (!is_string($sessionId) || !preg_match('/^cs_(?:test|live)_[A-Za-z0-9]+$/', $sessionId)) {
+            return $this->jsonResponse($response, [
+                'error' => 'A valid Checkout Session ID is required.',
+            ], 400);
+        }
+
+        try {
+            $order = OrdersModel::query()
+                ->where('checkout_session_id', $sessionId)
+                ->first();
+            if ($order === null) {
+                return $this->jsonResponse($response, [
+                    'error' => 'Checkout Session was not found.',
+                ], 404);
+            }
+
+            if ($order->payment_status === 'pending') {
+                $order->payment_status = 'cancelled';
+                $order->save();
+            }
+
+            if ($order->customer_email === null || $order->customer_email === '') {
+                $secretKey = $_ENV['STRIPE_SECRET_KEY'] ?? '';
+                if ($secretKey !== '') {
+                    $stripe = new StripeClient($secretKey);
+                    $session = $stripe->checkout->sessions->retrieve($sessionId);
+                    $order->customer_email = $session->customer_details->email
+                        ?? $session->customer_email
+                        ?? $order->customer_email;
+                    $order->customer_name = $session->customer_details->name
+                        ?? $session->customer_details->first_name
+                        ?? $order->customer_name;
+                    $order->save();
+                }
+            }
+
+            $emailService = new OrderEmailService();
+            $emailService->enqueue(
+                $order->order_id,
+                'checkout_cancelled',
+                $order->customer_email
+            );
+            $emailService->enqueue(
+                $order->order_id,
+                'admin_failure_notification'
+            );
+            $emailService->processPending($order->order_id);
+
+            return $this->jsonResponse($response, [
+                'success' => true,
+                'message' => 'Checkout cancellation recorded.',
+            ]);
+        } catch (Throwable $error) {
+            error_log('Failed to record checkout cancellation: ' . get_class($error) . ': ' . $error->getMessage());
+            return $this->jsonResponse($response, [
+                'error' => 'Unable to record checkout cancellation.',
+            ], 500);
+        }
+    }
     public function create_checkout_session(Request $request, Response $response): Response
     {
         $secretKey = $_ENV['STRIPE_SECRET_KEY'];

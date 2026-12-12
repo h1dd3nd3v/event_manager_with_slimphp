@@ -19,6 +19,7 @@ class OrdersModel extends Model
         'product_format',
         'amount_total',
         'currency',
+        'customer_name',
         'customer_email',
         'checkout_session_id',
         'payment_intent_id',

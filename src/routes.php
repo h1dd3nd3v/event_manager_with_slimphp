@@ -11,4 +11,5 @@ return function (App $app) {
     (require __DIR__ . "/Routes/RoyalHonoreesRoutes.php")($app);
     (require __DIR__ . "/Routes/EbookDetailsRoutes.php")($app);
     (require __DIR__ . "/Routes/EmailRoutes.php")($app);
+    $app->get('/downloads/{token}', [\App\Controllers\DownloadsController::class, 'ebook']);
 };
