@@ -135,68 +135,167 @@ class OrderEmailService
         OrderEmailJobModel $job,
         OrdersModel $order
     ): array {
-        $name = htmlspecialchars((string) ($order->customer_name ?: 'MySankofa Customer'), ENT_QUOTES, 'UTF-8');
-        $product = htmlspecialchars((string) $order->product_name, ENT_QUOTES, 'UTF-8');
+        $rawName = (string) ($order->customer_name ?: 'MySankofa Customer');
+        $rawProduct = (string) $order->product_name;
+        $rawEmail = (string) ($order->customer_email ?: 'Not provided');
+        $name = htmlspecialchars($rawName, ENT_QUOTES, 'UTF-8');
+        $product = htmlspecialchars($rawProduct, ENT_QUOTES, 'UTF-8');
+        $email = htmlspecialchars($rawEmail, ENT_QUOTES, 'UTF-8');
+        $price = htmlspecialchars($this->formatAmount($order), ENT_QUOTES, 'UTF-8');
 
         $subject = 'MySankofa order update';
+        $title = 'Order Update';
         $message = 'Your MySankofa order has been updated.';
+        $statusLabel = strtoupper((string) $order->payment_status);
+        $statusText = 'UPDATE';
+        $statusColor = '#59336e';
+        $statusBackground = '#f3eef5';
+        $icon = 'i';
         $downloadUrl = null;
+        $actionUrl = rtrim((string) ($_ENV['DOMAIN'] ?? 'https://mysankofa.org'), '/');
+        $actionLabel = 'VISIT MY SANKOFA';
 
         if ($job->email_type === 'payment_confirmation') {
             $subject = 'Payment confirmation - ' . $order->product_name;
-            $message = 'Thank you, ' . $name . '. Your payment for ' . $product
-                . ' was successful.';
+            $title = 'Payment Successful!';
+            $message = 'Thank you for your purchase, ' . $rawName
+                . '. Your payment has been successfully received.';
+            $statusLabel = 'PAID';
+            $statusText = 'PAID';
+            $statusColor = '#21834c';
+            $statusBackground = '#e8f3eb';
+            $icon = '&#10003;';
         } elseif ($job->email_type === 'ebook_delivery') {
             $subject = 'Your MySankofa eBook is ready';
+            $title = 'Your eBook is Ready';
+            $message = 'Thank you for your purchase, ' . $rawName
+                . '. Your eBook is ready to download.';
+            $statusLabel = 'PAID';
+            $statusText = 'DELIVERY READY';
+            $statusColor = '#21834c';
+            $statusBackground = '#e8f3eb';
+            $icon = '&#10003;';
             $downloadUrl = $this->createDownloadUrl($order);
-            $message = 'Thank you, ' . $name . '. Your eBook is ready.'
-                . ($downloadUrl ? ' Download it here: ' . $downloadUrl : '');
+            if ($downloadUrl !== null) {
+                $actionUrl = $downloadUrl;
+                $actionLabel = 'DOWNLOAD EBOOK';
+            }
         } elseif ($job->email_type === 'paperback_confirmation') {
             $subject = 'Paperback order confirmed - ' . $order->product_name;
-            $message = 'Thank you, ' . $name . '. Your paperback order is confirmed.'
-                . ' We will prepare it for shipping.';
+            $title = 'Paperback Order Confirmed';
+            $message = 'Thank you for your purchase, ' . $rawName
+                . '. Your paperback order is confirmed and we will prepare it for shipping.';
+            $statusLabel = 'PAID';
+            $statusText = 'ORDER CONFIRMED';
+            $statusColor = '#21834c';
+            $statusBackground = '#e8f3eb';
+            $icon = '&#10003;';
         } elseif ($job->email_type === 'payment_failed') {
             $subject = 'Payment failed - ' . $order->product_name;
-            $message = 'We could not complete payment for ' . $product
+            $title = 'Payment Not Completed';
+            $message = 'We could not complete payment for ' . $rawProduct
                 . '. Please try checkout again.';
+            $statusLabel = 'FAILED';
+            $statusText = 'PAYMENT FAILED';
+            $statusColor = '#9b2c2c';
+            $statusBackground = '#fdeaea';
+            $icon = '!';
         } elseif ($job->email_type === 'checkout_expired') {
             $subject = 'Checkout expired - ' . $order->product_name;
-            $message = 'Your MySankofa checkout for ' . $product
+            $title = 'Checkout Expired';
+            $message = 'Your MySankofa checkout for ' . $rawProduct
                 . ' has expired. You may start a new checkout when ready.';
+            $statusLabel = 'EXPIRED';
+            $statusText = 'CHECKOUT EXPIRED';
+            $statusColor = '#76551d';
+            $statusBackground = '#fff8e8';
+            $icon = '!';
         } elseif ($job->email_type === 'checkout_cancelled') {
             $subject = 'Checkout cancelled - ' . $order->product_name;
-            $message = 'Your MySankofa checkout for ' . $product
+            $title = 'Checkout Cancelled';
+            $message = 'Your MySankofa checkout for ' . $rawProduct
                 . ' was cancelled. You have not been charged.';
+            $statusLabel = 'CANCELLED';
+            $statusText = 'NOT CHARGED';
+            $statusColor = '#76551d';
+            $statusBackground = '#fff8e8';
+            $icon = '!';
         } elseif ($job->email_type === 'checkout_creation_failed') {
             $subject = 'Unable to start MySankofa checkout';
-            $message = 'We could not start checkout for ' . $product
+            $title = 'Unable to Start Checkout';
+            $message = 'We could not start checkout for ' . $rawProduct
                 . '. Please try again or contact support.';
+            $statusLabel = 'FAILED';
+            $statusText = 'CHECKOUT UNAVAILABLE';
+            $statusColor = '#9b2c2c';
+            $statusBackground = '#fdeaea';
+            $icon = '!';
         } elseif ($job->email_type === 'admin_payment_notification') {
             $subject = 'New paid MySankofa order';
+            $title = 'New Payment Received';
             $message = 'A payment was received for order ' . $order->order_id
-                . ' - ' . $order->product_name . '.';
+                . ' - ' . $rawProduct . '.';
+            $statusLabel = 'PAID';
+            $statusText = 'PAID';
+            $statusColor = '#21834c';
+            $statusBackground = '#e8f3eb';
+            $icon = '&#10003;';
         } elseif ($job->email_type === 'admin_failure_notification') {
             $subject = 'MySankofa checkout failure';
+            $title = 'Checkout or Order Failure';
             $message = 'Checkout/order ' . $order->order_id
-                . ' failed or expired. Current status: ' . $order->payment_status . '.';
+                . ' failed or expired. Current status: '
+                . strtoupper((string) $order->payment_status) . '.';
+            $statusLabel = strtoupper((string) $order->payment_status);
+            $statusText = 'ADMIN ALERT';
+            $statusColor = '#9b2c2c';
+            $statusBackground = '#fdeaea';
+            $icon = '!';
         }
 
-        $htmlMessage = nl2br($message);
-        $html = '<div style="font-family:Arial,sans-serif;color:#333;">'
-            . '<h1 style="color:#173f35;">MySankofa</h1>'
-            . '<p>' . $htmlMessage . '</p>';
-        if ($downloadUrl !== null) {
-            $html .= '<p><a href="' . htmlspecialchars($downloadUrl, ENT_QUOTES, 'UTF-8')
-                . '" style="display:inline-block;padding:12px 20px;background:#59336e;color:#fff;text-decoration:none;">'
-                . 'Download eBook</a></p>';
+        $templatePath = __DIR__ . '/../Templates/checkout_notification.html';
+        $html = file_get_contents($templatePath);
+        if ($html === false) {
+            throw new \RuntimeException('Unable to load the checkout notification email template.');
         }
-        $html .= '<p>Warm regards,<br><strong>The MySankofa Team</strong></p></div>';
+
+        $values = [
+            '{{customer_name}}' => $name,
+            '{{customer_email}}' => $email,
+            '{{product_name}}' => $product,
+            '{{product_price}}' => $price,
+            '{{status_title}}' => htmlspecialchars($title, ENT_QUOTES, 'UTF-8'),
+            '{{status_message}}' => htmlspecialchars($message, ENT_QUOTES, 'UTF-8'),
+            '{{status_icon}}' => $icon,
+            '{{status_label}}' => htmlspecialchars($statusLabel, ENT_QUOTES, 'UTF-8'),
+            '{{status_text}}' => htmlspecialchars($statusText, ENT_QUOTES, 'UTF-8'),
+            '{{status_color}}' => $statusColor,
+            '{{status_background}}' => $statusBackground,
+            '{{action_url}}' => htmlspecialchars($actionUrl, ENT_QUOTES, 'UTF-8'),
+            '{{action_label}}' => htmlspecialchars($actionLabel, ENT_QUOTES, 'UTF-8'),
+        ];
+        $html = str_replace(array_keys($values), array_values($values), $html);
 
         return [
             'subject' => $subject,
             'html' => $html,
             'text' => strip_tags(str_replace('<br>', "\n", $html)),
         ];
+    }
+
+    private function formatAmount(OrdersModel $order): string
+    {
+        $currency = strtoupper((string) ($order->currency ?: 'USD'));
+        $symbols = [
+            'USD' => '$',
+            'GBP' => '£',
+            'EUR' => '€',
+            'CAD' => 'CA$',
+            'AUD' => 'A$',
+            'GHS' => 'GH₵',
+        ];
+        $amount = number_format(((int) $order->amount_total) / 100, 2, '.', ',');
+        return ($symbols[$currency] ?? $currency . ' ') . $amount;
     }
 
     private function createDownloadUrl(OrdersModel $order): ?string
