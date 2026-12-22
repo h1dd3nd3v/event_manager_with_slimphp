@@ -314,6 +314,20 @@ class OrderEmailService
             return null;
         }
 
+        if (str_starts_with((string) $entry->url, 'storage://')) {
+            $fileId = filter_var(substr((string) $entry->url, 10), FILTER_VALIDATE_INT);
+            if ($fileId === false) {
+                return null;
+            }
+            $storage = new EbookStorageClient();
+            if (!$storage->isConfigured()) {
+                return null;
+            }
+            $result = $storage->createDownloadLink((int) $fileId);
+            $link = $result['download_link']['url'] ?? null;
+            return is_string($link) && $link !== '' ? $link : null;
+        }
+
         $tokenRow = EbookDownloadTokenModel::query()
             ->where('order_id', $order->order_id)
             ->where('delivery_key', $deliveryKey)

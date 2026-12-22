@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Utilities;
 
+use App\Services\EbookStorageClient;
 use Cloudinary\Cloudinary;
 use InvalidArgumentException;
 use LengthException;
@@ -84,13 +85,16 @@ class PublishingFileUtilities
         $clientFilename = $file->getClientFilename() ?? '';
         $filename = basename(str_replace('\\', '/', $clientFilename));
         $extension = strtolower(pathinfo($filename, PATHINFO_EXTENSION));
+        if (!in_array($extension, ['pdf', 'epub'], true)) {
+            throw new InvalidArgumentException('Supported publishing files are PDF and EPUB.');
+        }
         $mimeTypes = self::VIDEO_MIME_TYPES[$extension]
             ?? self::DOCUMENT_MIME_TYPES[$extension]
             ?? null;
 
         if ($mimeTypes === null) {
             throw new InvalidArgumentException(
-                'Supported files are PDF, DOCX, EPUB, MOBI, AZW, AZW3, and video files.'
+                'Supported publishing files are PDF and EPUB.'
             );
         }
 
@@ -118,9 +122,28 @@ class PublishingFileUtilities
                 );
             }
 
-            $resourceType = isset(self::VIDEO_MIME_TYPES[$extension])
-                ? 'video'
-                : 'raw';
+            $resourceType = 'raw';
+            $storage = new EbookStorageClient();
+            if ($storage->isConfigured()) {
+                $stored = $storage->upload(
+                    $tempPath,
+                    $filename,
+                    (is_string($detectedMimeType) ? $detectedMimeType : ($extension === 'pdf' ? 'application/pdf' : 'application/epub+zip')),
+                    'ebook'
+                );
+                $file = $stored['file'] ?? null;
+                if (!is_array($file) || !isset($file['id'])) {
+                    throw new RuntimeException('Ebook storage API did not return file details.');
+                }
+                return [
+                    'filename' => $filename,
+                    'url' => 'storage://' . (string) $file['id'],
+                    'public_id' => (string) $file['id'],
+                    'resource_type' => 'raw',
+                    'format' => $extension,
+                    'bytes' => $file['file_size'] ?? $size,
+                ];
+            }
             try {
                 $upload = $this->cloudinary()->uploadApi()->upload($tempPath, [
                     'resource_type' => $resourceType,
@@ -219,6 +242,23 @@ class PublishingFileUtilities
             }
 
             try {
+                $storage = new EbookStorageClient();
+                if ($storage->isConfigured()) {
+                    $stored = $storage->upload(
+                        $tempPath,
+                        $filename,
+                        (is_string($detectedMimeType) ? $detectedMimeType : 'application/octet-stream'),
+                        'cover'
+                    );
+                    $file = $stored['file'] ?? null;
+                    if (!is_array($file) || !is_string($file['public_url'] ?? null)) {
+                        throw new RuntimeException('Ebook storage API did not return a cover URL.');
+                    }
+                    return [
+                        'url' => $file['public_url'],
+                        'public_id' => (string) ($file['id'] ?? ''),
+                    ];
+                }
                 $upload = $this->cloudinary()->uploadApi()->upload($tempPath, [
                     'resource_type' => 'image',
                     'folder' => 'publishing/display-images',

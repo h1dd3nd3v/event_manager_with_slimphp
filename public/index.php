@@ -26,6 +26,7 @@ $app->add(function (Request $request, $handler): Response {
         // 'http://10.195.128.9',
 
         // Replace with your deployed frontend
+        'https://aaa.mysankofa.org',
         'https://admindashboard.mysankofa.org',
         'https://wwww.mysankofa.org',
         'https://mysankofa.org',
