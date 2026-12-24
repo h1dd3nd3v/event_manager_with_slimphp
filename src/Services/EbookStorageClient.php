@@ -34,6 +34,21 @@ class EbookStorageClient
         );
     }
 
+    public function createUploadGrant(): array
+    {
+        return $this->request(
+            'POST',
+            $this->baseUrl() . '/api/upload-tokens',
+            [],
+            true
+        );
+    }
+
+    public function getFile(int $fileId): array
+    {
+        return $this->request('GET', $this->baseUrl() . '/api/files/' . $fileId, [], false);
+    }
+
     private function request(string $method, string $url, array $fields, bool $json = false): array
     {
         if (!$this->isConfigured()) {
@@ -50,7 +65,7 @@ class EbookStorageClient
         if ($json) {
             $headers[] = 'Content-Type: application/json';
             curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($fields, JSON_THROW_ON_ERROR));
-        } else {
+        } elseif ($method !== 'GET') {
             curl_setopt($ch, CURLOPT_POST, true);
             curl_setopt($ch, CURLOPT_POSTFIELDS, $fields);
         }

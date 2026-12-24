@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Controllers;
 
 use App\Models\PublishingModel;
+use App\Services\EbookStorageClient;
 use App\Utilities\PublishingFileUtilities;
 use InvalidArgumentException;
 use LengthException;
@@ -15,6 +16,143 @@ use Throwable;
 
 class PublishingController
 {
+    public function storage_upload_grant(Request $request, Response $response): Response
+    {
+        try {
+            $storage = new EbookStorageClient();
+            $grant = $storage->createUploadGrant();
+            $token = $grant['upload_token']['token'] ?? null;
+            $expiresAt = $grant['upload_token']['expires_at'] ?? null;
+            if (!is_string($token) || !is_string($expiresAt)) {
+                throw new \RuntimeException('Storage API did not return an upload grant.');
+            }
+            return $this->jsonResponse($response, [
+                'success' => true,
+                'upload_token' => $token,
+                'expires_at' => $expiresAt,
+            ]);
+        } catch (Throwable $error) {
+            return $this->unexpectedError($response, 'create storage upload grant', $error);
+        }
+    }
+
+    public function create_from_storage(Request $request, Response $response): Response
+    {
+        $body = json_decode((string) $request->getBody(), true);
+        if (!is_array($body)) {
+            $body = $request->getParsedBody();
+        }
+        if (!is_array($body)) {
+            return $this->jsonResponse($response, ['error' => 'Invalid JSON request.'], 400);
+        }
+
+        $name = $this->validatedName($body['name'] ?? null, $response);
+        if ($name instanceof Response) {
+            return $name;
+        }
+        $ebookId = filter_var($body['ebook_file_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        $coverId = filter_var($body['cover_file_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        if ($ebookId === false) {
+            return $this->jsonResponse($response, ['error' => 'ebook_file_id is required.'], 400);
+        }
+
+        try {
+            $storage = new EbookStorageClient();
+            $ebookResult = $storage->getFile((int) $ebookId);
+            $ebook = $ebookResult['file'] ?? null;
+            if (!is_array($ebook) || ($ebook['asset_type'] ?? null) !== 'ebook' || !($ebook['is_active'] ?? false)) {
+                throw new \RuntimeException('Storage ebook is unavailable.');
+            }
+            $cover = null;
+            if ($coverId !== false) {
+                $coverResult = $storage->getFile((int) $coverId);
+                $cover = $coverResult['file'] ?? null;
+                if (!is_array($cover) || ($cover['asset_type'] ?? null) !== 'cover' || !($cover['is_active'] ?? false)) {
+                    throw new \RuntimeException('Storage cover is unavailable.');
+                }
+            }
+
+            $filename = (string) ($ebook['original_name'] ?? '');
+            $format = strtolower(pathinfo($filename, PATHINFO_EXTENSION));
+            $entry = PublishingModel::create([
+                'name' => $name,
+                'delivery_key' => null,
+                'filename' => $filename,
+                'url' => 'storage://' . (string) $ebookId,
+                'public_id' => (string) $ebookId,
+                'resource_type' => 'raw',
+                'format' => $format,
+                'bytes' => (int) ($ebook['file_size'] ?? 0),
+                'display_image' => $cover['public_url'] ?? null,
+                'display_image_public_id' => $coverId !== false ? (string) $coverId : null,
+            ]);
+            return $this->jsonResponse($response, [
+                'success' => true,
+                'message' => 'File uploaded successfully.',
+                'data' => $entry,
+            ], 201);
+        } catch (Throwable $error) {
+            return $this->unexpectedError($response, 'create storage publication', $error);
+        }
+    }
+
+    public function update_from_storage(Request $request, Response $response, array $args): Response
+    {
+        $entryId = $this->positiveInteger($args['publishing_id'] ?? null, 0);
+        $body = json_decode((string) $request->getBody(), true);
+        if (!is_array($body) || $entryId === 0) {
+            return $this->jsonResponse($response, ['error' => 'Invalid request.'], 400);
+        }
+        $entry = PublishingModel::find($entryId);
+        if ($entry === null) {
+            return $this->jsonResponse($response, ['error' => 'Publishing entry not found.'], 404);
+        }
+        $name = $this->validatedName($body['name'] ?? $entry->name, $response);
+        if ($name instanceof Response) {
+            return $name;
+        }
+
+        try {
+            $storage = new EbookStorageClient();
+            $attributes = ['name' => $name];
+            $ebookId = filter_var($body['ebook_file_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+            if ($ebookId !== false) {
+                $ebookResult = $storage->getFile((int) $ebookId);
+                $ebook = $ebookResult['file'] ?? null;
+                if (!is_array($ebook) || ($ebook['asset_type'] ?? null) !== 'ebook' || !($ebook['is_active'] ?? false)) {
+                    throw new \RuntimeException('Storage ebook is unavailable.');
+                }
+                $filename = (string) ($ebook['original_name'] ?? '');
+                $attributes += [
+                    'filename' => $filename,
+                    'url' => 'storage://' . (string) $ebookId,
+                    'public_id' => (string) $ebookId,
+                    'resource_type' => 'raw',
+                    'format' => strtolower(pathinfo($filename, PATHINFO_EXTENSION)),
+                    'bytes' => (int) ($ebook['file_size'] ?? 0),
+                ];
+            }
+            $coverId = filter_var($body['cover_file_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+            if ($coverId !== false) {
+                $coverResult = $storage->getFile((int) $coverId);
+                $cover = $coverResult['file'] ?? null;
+                if (!is_array($cover) || ($cover['asset_type'] ?? null) !== 'cover' || !($cover['is_active'] ?? false)) {
+                    throw new \RuntimeException('Storage cover is unavailable.');
+                }
+                $attributes['display_image'] = $cover['public_url'] ?? null;
+                $attributes['display_image_public_id'] = (string) $coverId;
+            }
+            $entry->fill($attributes)->save();
+            return $this->jsonResponse($response, [
+                'success' => true,
+                'message' => 'Publishing entry updated successfully.',
+                'data' => $entry,
+            ]);
+        } catch (Throwable $error) {
+            return $this->unexpectedError($response, 'update storage publication', $error);
+        }
+    }
+
     public function upload_file(Request $request, Response $response): Response
     {
         $body = $request->getParsedBody();
