@@ -189,12 +189,36 @@ class PublishingController
         $utility = new PublishingFileUtilities();
         $upload = null;
         $displayImage = null;
+        $migrated = null;
         try {
             if ($file !== null) {
                 $upload = $utility->upload($file);
             }
             if ($displayImageFile !== null) {
                 $displayImage = $utility->uploadDisplayImage($displayImageFile);
+            }
+            $ebookNeedsMigration =
+                $upload === null
+                && is_string($entry->url)
+                && $entry->url !== ''
+                && !str_starts_with($entry->url, 'storage://');
+            $coverNeedsMigration =
+                $displayImage === null
+                && is_string($entry->display_image)
+                && $entry->display_image !== ''
+                && !str_contains($entry->display_image, 'files.mysankofa.org/public/covers/');
+            if ($ebookNeedsMigration || $coverNeedsMigration) {
+                $migrated = $utility->migrateLegacyAssets(
+                    (string) $entry->url,
+                    (string) ($entry->filename ?: 'publication'),
+                    $coverNeedsMigration ? (string) $entry->display_image : null
+                );
+                if ($upload === null && is_array($migrated['ebook'] ?? null)) {
+                    $upload = $migrated['ebook'];
+                }
+                if ($displayImage === null && is_array($migrated['cover'] ?? null)) {
+                    $displayImage = $migrated['cover'];
+                }
             }
         } catch (LengthException $error) {
             $this->cleanupUploadedAsset($utility, $upload ?? null, 'raw');
@@ -216,7 +240,9 @@ class PublishingController
 
         $oldPublicId = $entry->public_id;
         $oldResourceType = $entry->resource_type;
+        $oldUrl = $entry->url;
         $oldDisplayImagePublicId = $entry->display_image_public_id;
+        $oldDisplayImageUrl = $entry->display_image;
         $entryAttributes = $upload ?? [];
         $entryAttributes['name'] = $name;
         $entryAttributes['delivery_key'] = $deliveryKey;
@@ -238,6 +264,7 @@ class PublishingController
         $previousAssetDeleted = true;
         if (
             $upload !== null
+            && !str_starts_with((string) $oldUrl, 'storage://')
             && (
                 $oldPublicId !== $upload['public_id']
                 || $oldResourceType !== $upload['resource_type']
@@ -257,10 +284,12 @@ class PublishingController
         $previousDisplayImageDeleted = true;
         if ($displayImage !== null && is_string($oldDisplayImagePublicId) && $oldDisplayImagePublicId !== '') {
             try {
-                $previousDisplayImageDeleted = $utility->delete(
-                    $oldDisplayImagePublicId,
-                    'image'
-                );
+                if (!str_contains((string) $oldDisplayImageUrl, 'files.mysankofa.org/public/covers/')) {
+                    $previousDisplayImageDeleted = $utility->delete(
+                        $oldDisplayImagePublicId,
+                        'image'
+                    );
+                }
             } catch (Throwable $error) {
                 error_log(
                     'Failed to delete replaced Cloudinary publishing display image: '
@@ -511,6 +540,9 @@ class PublishingController
         string $resourceType
     ): void {
         if ($upload === null || !isset($upload['public_id'])) {
+            return;
+        }
+        if (isset($upload['url']) && str_starts_with((string) $upload['url'], 'storage://')) {
             return;
         }
 

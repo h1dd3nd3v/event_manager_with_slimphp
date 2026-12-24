@@ -124,55 +124,26 @@ class PublishingFileUtilities
 
             $resourceType = 'raw';
             $storage = new EbookStorageClient();
-            if ($storage->isConfigured()) {
-                $stored = $storage->upload(
-                    $tempPath,
-                    $filename,
-                    (is_string($detectedMimeType) ? $detectedMimeType : ($extension === 'pdf' ? 'application/pdf' : 'application/epub+zip')),
-                    'ebook'
-                );
-                $file = $stored['file'] ?? null;
-                if (!is_array($file) || !isset($file['id'])) {
-                    throw new RuntimeException('Ebook storage API did not return file details.');
-                }
-                return [
-                    'filename' => $filename,
-                    'url' => 'storage://' . (string) $file['id'],
-                    'public_id' => (string) $file['id'],
-                    'resource_type' => 'raw',
-                    'format' => $extension,
-                    'bytes' => $file['file_size'] ?? $size,
-                ];
+            if (!$storage->isConfigured()) {
+                throw new RuntimeException('EBOOK_STORAGE_API_URL and EBOOK_STORAGE_API_KEY must be configured.');
             }
-            try {
-                $upload = $this->cloudinary()->uploadApi()->upload($tempPath, [
-                    'resource_type' => $resourceType,
-                    'folder' => 'publishing',
-                    'filename' => $filename,
-                    'use_filename' => true,
-                    'unique_filename' => true,
-                    'overwrite' => false,
-                ]);
-            } catch (Throwable $error) {
-                throw new RuntimeException('Cloudinary file upload failed.', 0, $error);
+            $stored = $storage->upload(
+                $tempPath,
+                $filename,
+                (is_string($detectedMimeType) ? $detectedMimeType : ($extension === 'pdf' ? 'application/pdf' : 'application/epub+zip')),
+                'ebook'
+            );
+            $file = $stored['file'] ?? null;
+            if (!is_array($file) || !isset($file['id'])) {
+                throw new RuntimeException('Ebook storage API did not return file details.');
             }
-
-            if (
-                !isset($upload['secure_url'], $upload['public_id'])
-                || !is_string($upload['secure_url'])
-                || !is_string($upload['public_id'])
-                || $upload['public_id'] === ''
-            ) {
-                throw new RuntimeException('Cloudinary did not return the required file details.');
-            }
-
             return [
                 'filename' => $filename,
-                'url' => $upload['secure_url'],
-                'public_id' => $upload['public_id'],
-                'resource_type' => $upload['resource_type'] ?? $resourceType,
-                'format' => $upload['format'] ?? $extension,
-                'bytes' => $upload['bytes'] ?? $size,
+                'url' => 'storage://' . (string) $file['id'],
+                'public_id' => (string) $file['id'],
+                'resource_type' => 'raw',
+                'format' => $extension,
+                'bytes' => $file['file_size'] ?? $size,
             ];
         } finally {
             if (is_file($tempPath)) {
@@ -243,48 +214,105 @@ class PublishingFileUtilities
 
             try {
                 $storage = new EbookStorageClient();
-                if ($storage->isConfigured()) {
-                    $stored = $storage->upload(
-                        $tempPath,
-                        $filename,
-                        (is_string($detectedMimeType) ? $detectedMimeType : 'application/octet-stream'),
-                        'cover'
-                    );
-                    $file = $stored['file'] ?? null;
-                    if (!is_array($file) || !is_string($file['public_url'] ?? null)) {
-                        throw new RuntimeException('Ebook storage API did not return a cover URL.');
-                    }
-                    return [
-                        'url' => $file['public_url'],
-                        'public_id' => (string) ($file['id'] ?? ''),
-                    ];
+                if (!$storage->isConfigured()) {
+                    throw new RuntimeException('EBOOK_STORAGE_API_URL and EBOOK_STORAGE_API_KEY must be configured.');
                 }
-                $upload = $this->cloudinary()->uploadApi()->upload($tempPath, [
-                    'resource_type' => 'image',
-                    'folder' => 'publishing/display-images',
-                    'filename' => $filename,
-                    'use_filename' => true,
-                    'unique_filename' => true,
-                    'overwrite' => false,
-                ]);
-            } catch (Throwable $error) {
-                throw new RuntimeException('Cloudinary display image upload failed.', 0, $error);
-            }
-
-            if (
-                !isset($upload['secure_url'], $upload['public_id'])
-                || !is_string($upload['secure_url'])
-                || !is_string($upload['public_id'])
-                || $upload['public_id'] === ''
-            ) {
-                throw new RuntimeException(
-                    'Cloudinary did not return the required display image details.'
+                $stored = $storage->upload(
+                    $tempPath,
+                    $filename,
+                    (is_string($detectedMimeType) ? $detectedMimeType : 'application/octet-stream'),
+                    'cover'
                 );
+                $file = $stored['file'] ?? null;
+                if (!is_array($file) || !is_string($file['public_url'] ?? null)) {
+                    throw new RuntimeException('Ebook storage API did not return a cover URL.');
+                }
+                return [
+                    'url' => $file['public_url'],
+                    'public_id' => (string) ($file['id'] ?? ''),
+                ];
+            } catch (Throwable $error) {
+                if ($error instanceof RuntimeException) {
+                    throw $error;
+                }
+                throw new RuntimeException('Ebook storage cover upload failed.', 0, $error);
             }
+        } finally {
+            if (is_file($tempPath)) {
+                unlink($tempPath);
+            }
+        }
+    }
 
+    public function migrateLegacyAssets(
+        string $ebookUrl,
+        string $ebookFilename,
+        ?string $coverUrl
+    ): array {
+        $storage = new EbookStorageClient();
+        if (!$storage->isConfigured()) {
+            throw new RuntimeException('EBOOK_STORAGE_API_URL and EBOOK_STORAGE_API_KEY must be configured.');
+        }
+
+        $ebook = str_starts_with($ebookUrl, 'storage://')
+            ? null
+            : $this->downloadAndUploadLegacyAsset($storage, $ebookUrl, $ebookFilename, 'ebook');
+        $cover = null;
+        if (
+            is_string($coverUrl)
+            && $coverUrl !== ''
+            && !str_contains($coverUrl, 'files.mysankofa.org/public/covers/')
+        ) {
+            $coverFilename = basename((string) parse_url($coverUrl, PHP_URL_PATH));
+            if ($coverFilename === '') {
+                $coverFilename = 'cover.jpg';
+            }
+            $cover = $this->downloadAndUploadLegacyAsset($storage, $coverUrl, $coverFilename, 'cover');
+        }
+
+        return ['ebook' => $ebook, 'cover' => $cover];
+    }
+
+    private function downloadAndUploadLegacyAsset(
+        EbookStorageClient $storage,
+        string $url,
+        string $filename,
+        string $assetType
+    ): array {
+        $tempPath = tempnam(sys_get_temp_dir(), 'legacy_storage_');
+        if ($tempPath === false) {
+            throw new RuntimeException('Unable to create a temporary legacy asset file.');
+        }
+        try {
+            $context = stream_context_create(['http' => ['timeout' => 120]]);
+            $bytes = @file_get_contents($url, false, $context);
+            if (!is_string($bytes) || $bytes === '') {
+                throw new RuntimeException('Unable to download legacy publishing asset.');
+            }
+            file_put_contents($tempPath, $bytes);
+            $mimeType = (new \finfo(FILEINFO_MIME_TYPE))->file($tempPath);
+            if (!is_string($mimeType)) {
+                $mimeType = 'application/octet-stream';
+            }
+            $stored = $storage->upload($tempPath, $filename, $mimeType, $assetType);
+            $file = $stored['file'] ?? null;
+            if (!is_array($file) || !isset($file['id'])) {
+                throw new RuntimeException('Ebook storage API did not return migrated asset details.');
+            }
+            if ($assetType === 'cover') {
+                if (!is_string($file['public_url'] ?? null)) {
+                    throw new RuntimeException('Ebook storage API did not return migrated cover URL.');
+                }
+                return ['url' => $file['public_url'], 'public_id' => (string) $file['id']];
+            }
+            $extension = strtolower(pathinfo($filename, PATHINFO_EXTENSION));
             return [
-                'url' => $upload['secure_url'],
-                'public_id' => $upload['public_id'],
+                'filename' => $filename,
+                'url' => 'storage://' . (string) $file['id'],
+                'public_id' => (string) $file['id'],
+                'resource_type' => 'raw',
+                'format' => $extension,
+                'bytes' => $file['file_size'] ?? strlen($bytes),
             ];
         } finally {
             if (is_file($tempPath)) {
