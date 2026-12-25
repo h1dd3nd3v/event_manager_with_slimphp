@@ -28,10 +28,29 @@ $app->add(function (Request $request, $handler): Response {
         // Replace with your deployed frontend
         'https://aaa.mysankofa.org',
         'https://admindashboard.mysankofa.org',
-        'https://wwww.mysankofa.org',
+        'https://dashboard.mysankofa.org',
+        'https://www.mysankofa.org',
         'https://mysankofa.org',
         'https://update2.mysankofa.org'
     ];
+    $configuredOrigins = trim((string) ($_ENV['CORS_ORIGINS'] ?? getenv('CORS_ORIGINS') ?: ''));
+    if ($configuredOrigins !== '') {
+        foreach (array_filter(array_map('trim', explode(',', $configuredOrigins))) as $configuredOrigin) {
+            $parts = parse_url(trim($configuredOrigin));
+            if (
+                is_array($parts)
+                && isset($parts['scheme'], $parts['host'])
+                && in_array(strtolower($parts['scheme']), ['http', 'https'], true)
+            ) {
+                $normalizedOrigin = strtolower($parts['scheme']) . '://' . $parts['host'];
+                if (isset($parts['port'])) {
+                    $normalizedOrigin .= ':' . $parts['port'];
+                }
+                $allowedOrigins[] = $normalizedOrigin;
+            }
+        }
+    }
+    $allowedOrigins = array_values(array_unique($allowedOrigins));
 
     $origin = $request->getHeaderLine('Origin');
 
